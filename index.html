@@ -1,0 +1,470 @@
+<title>Safe Passage</title>
+<meta name="claude:search" content="Interactive flood route planner for a fictional district of Neon City. Pick a starting place and a shelter, tap roads to mark them open, hazard or closed, and see the recommended route and its cost update, or a no-route warning. Shows total distance and travel cost, avoids closed and hazardous roads, warns when no route exists, and has a run-demo mode. Dark neon map with a change log. Similar to a shortest-path or evacuation routing demo.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bungee&family=JetBrains+Mono:wght@400;600&family=Outfit:wght@400;500;600&display=swap">
+<style>
+/* Layout: controls and route readout stacked on the left, one sticky district map on the right; on phones the order is trip, map, route, roads, log. */
+:root {
+  --ink: #07080f;
+  --panel: #0d0f1f;
+  --panel-2: #141735;
+  --line: #262b4d;
+  --text: #ece9f6;
+  --muted: #8e93b8;
+  --safe: #2de2b0;
+  --flood: #ff2e6e;
+  --hazard: #ffc23d;
+  --you: #8ea2ff;
+  --water: #2a6bff;
+  --road: #434c86;
+  --display: 'Bungee', 'Arial Black', Impact, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+  --body: 'Outfit', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { background: var(--ink); }
+body {
+  background:
+    radial-gradient(900px 500px at 88% -8%, rgba(255, 46, 110, .15), transparent 60%),
+    radial-gradient(700px 500px at -6% 32%, rgba(45, 226, 176, .08), transparent 60%),
+    var(--ink);
+  color: var(--text);
+  font-family: var(--body);
+  font-size: 15px;
+  line-height: 1.45;
+  padding-block: 20px 44px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap { max-width: 1280px; margin: 0 auto; }
+.top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; margin-bottom: 18px; }
+.eyebrow { font: 600 12px var(--mono); letter-spacing: .18em; text-transform: uppercase; color: var(--safe); }
+h1 { font: 400 clamp(2.2rem, 6vw, 3.6rem)/1 var(--display); margin: 8px 0 8px; letter-spacing: .01em; text-wrap: balance; }
+.sub { margin: 0; max-width: 60ch; color: var(--muted); }
+.tag { font: 600 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--hazard); border: 1px solid rgba(255, 194, 61, .45); border-radius: 999px; padding: 6px 12px; }
+
+.app { display: grid; gap: 14px; align-items: start; grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
+  grid-template-areas: "trip map" "route map" "roads map" "log map" "req map"; }
+.a-trip { grid-area: trip; } .a-map { grid-area: map; position: sticky; top: 12px; }
+.a-route { grid-area: route; } .a-roads { grid-area: roads; } .a-log { grid-area: log; } .a-req { grid-area: req; }
+@media (max-width: 920px) {
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-areas: "trip" "map" "route" "roads" "log" "req"; }
+  .a-map { position: static; }
+}
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; min-width: 0; }
+.lbl { font: 600 11px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+
+label.f { display: block; font: 600 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px; }
+select { width: 100%; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: 500 15px var(--body); }
+select:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--safe); outline-offset: 2px; }
+.chips { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.chip { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: 500 15px var(--body); cursor: pointer; }
+.chip small { font: 400 11px var(--mono); color: var(--muted); }
+.chip[aria-pressed="true"] { border-color: var(--safe); background: rgba(45, 226, 176, .1); box-shadow: inset 0 0 0 1px var(--safe); }
+.chip[aria-pressed="true"] small { color: var(--safe); }
+.field { margin-bottom: 14px; }
+.check { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; color: var(--text); margin-bottom: 14px; cursor: pointer; }
+.check input { margin-top: 3px; accent-color: var(--hazard); width: 16px; height: 16px; }
+.check span small { display: block; color: var(--muted); font-size: 12px; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.btn { font: 600 12px var(--mono); letter-spacing: .08em; text-transform: uppercase; border-radius: 10px; padding: 10px 14px; cursor: pointer; border: 1px solid var(--line); background: transparent; color: var(--text); }
+.btn.hot { background: var(--flood); border-color: var(--flood); color: #16030a; }
+.btn:disabled { opacity: .4; cursor: not-allowed; }
+.hint { margin: 12px 0 0; font-size: 13px; color: var(--muted); }
+
+.pill { font: 600 10px var(--mono); letter-spacing: .12em; padding: 4px 9px; border-radius: 999px; }
+.pill.ok { color: var(--safe); border: 1px solid var(--safe); }
+.pill.bad { color: var(--flood); border: 1px solid var(--flood); }
+.changed { font: 600 12px var(--mono); color: var(--hazard); background: rgba(255, 194, 61, .1); border: 1px solid rgba(255, 194, 61, .4); border-radius: 10px; padding: 8px 10px; margin-bottom: 12px; }
+.costrow { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+.num { font: 600 3rem/1 var(--mono); color: var(--safe); font-variant-numeric: tabular-nums; }
+.unit { font: 600 14px var(--mono); color: var(--muted); }
+.meta { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.steps li { display: flex; justify-content: space-between; gap: 10px; background: var(--panel-2); border-radius: 8px; padding: 8px 10px; font-size: 14px; }
+.steps .st { min-width: 0; } .steps i { color: var(--muted); font-style: normal; }
+.stc { font: 600 12px var(--mono); color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stc.hz { color: var(--hazard); }
+.nore { border: 1px solid var(--flood); background: rgba(255, 46, 110, .08); border-radius: 12px; padding: 14px; }
+.nore h3 { font: 400 1.3rem/1.1 var(--display); color: var(--flood); margin: 0 0 6px; }
+.nore p { margin: 0 0 10px; font-size: 14px; }
+
+.rows { max-height: 340px; overflow-y: auto; display: grid; gap: 6px; padding-right: 4px; }
+.row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 10px; background: var(--panel-2); border-radius: 8px; padding: 7px 8px 7px 10px; }
+.rname { font-size: 13px; flex: 1 1 150px; min-width: 0; }
+.seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { font: 600 10px var(--mono); letter-spacing: .06em; text-transform: uppercase; background: transparent; color: var(--muted); border: 0; padding: 6px 8px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"][data-s="open"] { background: var(--road); color: #fff; }
+.seg button[aria-pressed="true"][data-s="hazard"] { background: var(--hazard); color: #1a1200; }
+.seg button[aria-pressed="true"][data-s="closed"] { background: var(--flood); color: #19030a; }
+
+.log { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.log li { font-size: 13px; display: grid; grid-template-columns: auto 1fr; gap: 10px; }
+.log time { font: 400 11px var(--mono); color: var(--muted); padding-top: 2px; font-variant-numeric: tabular-nums; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 8px 16px; font: 400 11px var(--mono); color: var(--muted); margin-bottom: 10px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend b { display: inline-block; width: 22px; height: 0; border-top: 4px solid var(--road); }
+.legend .lh { border-top: 4px dashed var(--hazard); } .legend .lc { border-top: 4px dotted var(--flood); }
+.legend .lr { border-top: 4px solid var(--safe); } .legend .lg { border-top: 8px solid rgba(236, 233, 246, .22); }
+svg#map { display: block; width: 100%; height: auto; background: #080a16; border: 1px solid var(--line); border-radius: 12px; }
+
+.casing { stroke: #05060c; stroke-width: 10; stroke-linecap: round; }
+.road { stroke: var(--road); stroke-width: 5; stroke-linecap: round; }
+.edge.hazard .road { stroke: var(--hazard); stroke-dasharray: 9 7; stroke-linecap: butt; }
+.edge.closed .road { stroke: var(--flood); stroke-width: 4; stroke-dasharray: 1 9; }
+.hit { stroke: transparent; stroke-width: 26; pointer-events: stroke; cursor: pointer; }
+.ghost { fill: none; stroke: rgba(236, 233, 246, .22); stroke-width: 11; stroke-linejoin: round; stroke-linecap: round; pointer-events: none; }
+.route-glow { fill: none; stroke: var(--safe); stroke-width: 13; opacity: .2; stroke-linejoin: round; stroke-linecap: round; pointer-events: none; }
+.route-line { fill: none; stroke: var(--safe); stroke-width: 5; stroke-dasharray: 12 8; stroke-linejoin: round; pointer-events: none; animation: flow 1s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -20; } }
+.badge { cursor: pointer; }
+.badge rect { fill: #080a16; stroke: var(--road); stroke-width: 1.5; }
+.badge text { font: 600 10px var(--mono); fill: var(--text); text-anchor: middle; font-variant-numeric: tabular-nums; }
+.badge.hazard rect { stroke: var(--hazard); } .badge.hazard text { fill: var(--hazard); }
+.badge.closed rect { stroke: var(--flood); } .badge.closed text { fill: var(--flood); font-size: 13px; }
+.node { cursor: pointer; }
+.nlabel { font: 500 11px var(--mono); fill: var(--muted); text-anchor: middle; }
+.nlabel.sel { fill: var(--text); font-weight: 600; }
+.ntag { font: 600 9px var(--mono); letter-spacing: .12em; text-anchor: middle; }
+.pulse { transform-box: fill-box; transform-origin: center; animation: pulse 1.8s ease-out infinite; }
+@keyframes pulse { from { transform: scale(.8); opacity: .9; } to { transform: scale(2.4); opacity: 0; } }
+.zone { font: 600 10px var(--mono); letter-spacing: .2em; fill: var(--water); opacity: .75; text-anchor: middle; }
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 10px; }
+.stats .num { font-size: 2.1rem; display: block; }
+.stats .unit { display: block; margin-top: 4px; font-size: 11px; }
+.rname small { display: block; font: 400 11px var(--mono); color: var(--muted); }
+.nore .btn { margin: 0 6px 6px 0; }
+.req { margin: 12px 0 0; padding-left: 20px; display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
+.req b { color: var(--text); font-weight: 600; }
+summary.lbl { list-style: none; } summary.lbl::-webkit-details-marker { display: none; }
+@media (prefers-reduced-motion: reduce) { .route-line, .pulse { animation: none; } }
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <div>
+      <div class="eyebrow">Card #07 · PS-07 · TECH_LADIES</div>
+      <h1>Safe Passage</h1>
+      <p class="sub">Flood routing for a fictional district of Neon City. Choose where you are and which shelter to reach, then close roads and watch the recommended route change.</p>
+    </div>
+    <span class="tag">Simulation · fictional data</span>
+  </header>
+
+  <main class="app">
+    <section class="panel a-trip" aria-label="Trip">
+      <div class="lbl">Your trip</div>
+      <div class="field">
+        <label class="f" for="origin">Starting from</label>
+        <select id="origin"></select>
+      </div>
+      <label class="f" id="dl">Go to shelter</label>
+      <div class="chips" id="chips" role="group" aria-labelledby="dl"></div>
+      <label class="check" for="avoid">
+        <input type="checkbox" id="avoid" checked>
+        <span>Avoid hazardous roads<small>On: routes never use hazard roads. Off: they are allowed at 3 times the cost.</small></span>
+      </label>
+      <div class="btns">
+        <button class="btn hot" id="flood" type="button">Flood the route</button>
+        <button class="btn" id="demo" type="button">Run demo</button>
+        <button class="btn" id="reset" type="button">Reset roads</button>
+      </div>
+      <p class="hint">Tap a road on the map to cycle Open, Hazard, Closed. Tap a place to set your start, or a shelter to set your destination.</p>
+    </section>
+
+    <section class="panel a-map" aria-label="District map">
+      <div class="legend">
+        <span><b></b>Open</span><span><b class="lh"></b>Hazard (avoided)</span><span><b class="lc"></b>Closed</span>
+        <span><b class="lr"></b>Route</span><span><b class="lg"></b>Previous route</span>
+      </div>
+      <svg id="map" viewBox="0 0 820 520" role="img" aria-label="Road network of the fictional district with shelters, roads and the recommended route">
+        <defs>
+          <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#151934" stroke-width="1"/></pattern>
+        </defs>
+        <rect width="820" height="520" fill="url(#grid)"/>
+        <path d="M300 150 C380 110 520 150 560 230 C600 320 560 420 500 480 C440 520 330 500 300 420 C270 340 260 200 300 150 Z" fill="rgba(42,107,255,.09)" stroke="rgba(42,107,255,.45)" stroke-dasharray="4 6"/>
+        <text class="zone" x="385" y="332">FLOOD ZONE</text>
+        <g id="dyn"></g>
+      </svg>
+    </section>
+
+    <section class="panel a-route" id="route" aria-live="polite" aria-label="Recommended route"></section>
+
+    <section class="panel a-roads" aria-label="Road status">
+      <div class="lbl"><span>Road status</span><span id="rcount"></span></div>
+      <div class="rows" id="rows"></div>
+    </section>
+
+    <section class="panel a-log" aria-label="Change log">
+      <div class="lbl">Change log</div>
+      <ul class="log" id="log"></ul>
+    </section>
+
+    <section class="panel a-req" aria-label="Requirements">
+      <details open>
+        <summary class="lbl" style="cursor:pointer;margin-bottom:0"><span>Requirements covered</span><span class="pill ok">10 / 10</span></summary>
+        <ol class="req">
+          <li><b>Fictional network.</b> 14 places and 21 roads in a made-up district.</li>
+          <li><b>Origin.</b> Choose it from the list or tap a place on the map.</li>
+          <li><b>Emergency shelter.</b> Three shelters to choose from.</li>
+          <li><b>Road status.</b> Switch any road between Open and Closed, or mark it Hazard.</li>
+          <li><b>Avoids closed and hazardous roads.</b> Hazard roads are skipped unless you allow them.</li>
+          <li><b>Best feasible route.</b> Lowest travel cost path (Dijkstra's algorithm).</li>
+          <li><b>Distance and cost.</b> Total km and estimated minutes are shown.</li>
+          <li><b>No-route message.</b> A clear warning with the closest reachable shelter.</li>
+          <li><b>Automatic recalculation.</b> The route updates on every change.</li>
+          <li><b>Visual demonstration.</b> Run demo or Flood the route; the old route stays faintly visible.</li>
+        </ol>
+      </details>
+    </section>
+  </main>
+</div>
+
+<script>
+(function () {
+  var N = {
+    A: { n: 'Arc Terminal', x: 80, y: 90 },
+    B: { n: 'Neon Plaza', x: 240, y: 70 },
+    C: { n: 'Chrome Market', x: 420, y: 90 },
+    D: { n: 'Pixel Park Hall', x: 600, y: 70, shelter: true },
+    E: { n: 'Voltage Row', x: 730, y: 160 },
+    F: { n: 'Glitch Alley', x: 110, y: 250 },
+    G: { n: 'Synth Square', x: 290, y: 230 },
+    H: { n: 'Circuit Bridge', x: 470, y: 240 },
+    I: { n: 'Data Docks', x: 650, y: 300 },
+    J: { n: 'Echo Heights School', x: 90, y: 420, shelter: true },
+    K: { n: 'Lumen Gate', x: 260, y: 400 },
+    L: { n: 'Relay Hub', x: 440, y: 410 },
+    M: { n: 'Cipher Court', x: 600, y: 450 },
+    N: { n: 'Halo Dome', x: 740, y: 420, shelter: true }
+  };
+  var E0 = [
+    ['A','B',4,'open'],['B','C',5,'open'],['C','D',4,'open'],['D','E',3,'open'],['A','F',5,'open'],
+    ['B','G',4,'open'],['C','H',4,'open'],['E','I',5,'open'],['F','G',5,'open'],['G','H',5,'closed'],
+    ['H','I',5,'open'],['F','J',6,'open'],['G','K',5,'open'],['H','L',5,'hazard'],['I','M',4,'open'],
+    ['J','K',5,'open'],['K','L',5,'open'],['L','M',5,'hazard'],['M','N',4,'open'],['I','N',6,'open'],['H','D',6,'open']
+  ];
+  var edges = E0.map(function (e, i) { var p = N[e[0]], q = N[e[1]]; return { id: i, a: e[0], b: e[1], cost: e[2], status: e[3], km: Math.round(Math.hypot(p.x - q.x, p.y - q.y) / 70 * 10) / 10 }; });
+  var initial = edges.map(function (e) { return e.status; });
+  var MULT = 3;
+  var shelters = Object.keys(N).filter(function (k) { return N[k].shelter; });
+  var st = { origin: 'A', dest: 'N', avoid: true, ghost: null, log: [] };
+  var $ = function (id) { return document.getElementById(id); };
+  var nm = function (k) { return N[k].n; };
+  var ename = function (e) { return nm(e.a) + ' – ' + nm(e.b); };
+
+  function solve(origin) {
+    var dist = {}, prev = {}, done = {};
+    Object.keys(N).forEach(function (k) { dist[k] = Infinity; });
+    dist[origin] = 0;
+    for (;;) {
+      var u = null, best = Infinity;
+      for (var k in dist) { if (!done[k] && dist[k] < best) { best = dist[k]; u = k; } }
+      if (u === null) break;
+      done[u] = true;
+      for (var i = 0; i < edges.length; i++) {
+        var e = edges[i];
+        if (e.status === 'closed' || (st.avoid && e.status === 'hazard')) continue;
+        var v = e.a === u ? e.b : (e.b === u ? e.a : null);
+        if (v === null) continue;
+        var w = e.cost * (e.status === 'hazard' ? MULT : 1);
+        if (dist[u] + w < dist[v]) { dist[v] = dist[u] + w; prev[v] = { from: u, edge: e }; }
+      }
+    }
+    return { dist: dist, prev: prev };
+  }
+  function routeTo(sol, dest) {
+    if (sol.dist[dest] === Infinity) return null;
+    var nodes = [dest], used = [], c = dest;
+    while (sol.prev[c]) { var p = sol.prev[c]; used.unshift(p.edge); c = p.from; nodes.unshift(c); }
+    return { nodes: nodes, edges: used, total: sol.dist[dest], base: used.reduce(function (s, e) { return s + e.cost; }, 0), km: used.reduce(function (s, e) { return s + e.km; }, 0) };
+  }
+  function current() { return routeTo(solve(st.origin), st.dest); }
+  function key(r) { return r.nodes.join('>'); }
+
+  function stamp() { return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }); }
+  function addLog(msg) { st.log.unshift({ t: stamp(), m: msg }); st.log = st.log.slice(0, 7); }
+  function outcome(b, a) {
+    var dn = nm(st.dest);
+    if (!b && !a) return 'Still no route to ' + dn + '.';
+    if (!b) return 'Route to ' + dn + ' restored: ' + a.total + ' min.';
+    if (!a) return 'No route to ' + dn + ' remains.';
+    if (key(b) !== key(a)) return 'Rerouted ' + b.total + ' → ' + a.total + ' min.';
+    return 'Route unchanged at ' + a.total + ' min.';
+  }
+  function change(label, mutate) {
+    var b = current();
+    mutate();
+    var a = current();
+    st.ghost = (b && (!a || key(b) !== key(a))) ? b : null;
+    addLog(label + '. ' + outcome(b, a));
+    render();
+  }
+  function setStatus(e, s) {
+    if (e.status === s) return;
+    var verb = s === 'closed' ? 'closed' : (s === 'hazard' ? 'marked hazard' : 'reopened');
+    change(ename(e) + ' ' + verb, function () { e.status = s; });
+  }
+
+  function pts(r) { return r.nodes.map(function (k) { return N[k].x + ',' + N[k].y; }).join(' '); }
+
+  function renderMap(r) {
+    var g = [];
+    if (st.ghost && st.ghost.nodes.length > 1) g.push('<polyline class="ghost" points="' + pts(st.ghost) + '"/>');
+    edges.forEach(function (e) {
+      var a = N[e.a], b = N[e.b];
+      var c = 'x1="' + a.x + '" y1="' + a.y + '" x2="' + b.x + '" y2="' + b.y + '"';
+      g.push('<g class="edge ' + e.status + '" data-edge="' + e.id + '"><line class="casing" ' + c + '/><line class="road" ' + c + '/><line class="hit" ' + c + '/></g>');
+    });
+    if (r && r.nodes.length > 1) {
+      g.push('<polyline class="route-glow" points="' + pts(r) + '"/><polyline class="route-line" points="' + pts(r) + '"/>');
+    }
+    edges.forEach(function (e) {
+      var mx = (N[e.a].x + N[e.b].x) / 2, my = (N[e.a].y + N[e.b].y) / 2;
+      var label = e.status === 'closed' ? '×' : e.cost * (e.status === 'hazard' ? MULT : 1);
+      g.push('<g class="badge ' + e.status + '" data-edge="' + e.id + '" transform="translate(' + mx + ' ' + my + ')"><rect x="-16" y="-9" width="32" height="18" rx="5"/><text y="' + (e.status === 'closed' ? 5 : 4) + '">' + label + '</text></g>');
+    });
+    Object.keys(N).forEach(function (k) {
+      var n = N[k], isO = k === st.origin, isD = k === st.dest, s = '';
+      s += '<g class="node" data-node="' + k + '" transform="translate(' + n.x + ' ' + n.y + ')"><circle r="24" fill="transparent"/>';
+      if (isO) s += '<circle class="pulse" r="10" fill="none" stroke="var(--you)" stroke-width="2"/>';
+      if (n.shelter) {
+        if (isD) s += '<rect x="-19" y="-19" width="38" height="38" rx="10" fill="none" stroke="var(--safe)" stroke-opacity=".55" stroke-dasharray="3 4"/>';
+        s += '<rect x="-13" y="-13" width="26" height="26" rx="7" fill="' + (isD ? '#0f3a33' : '#0b1f1c') + '" stroke="var(--safe)" stroke-width="2.5"/><path d="M-7 1 L0 -6 L7 1 V7 H-7 Z" fill="var(--safe)"/>';
+        if (isD) s += '<text class="ntag" y="-24" fill="var(--safe)">DESTINATION</text>';
+        else if (isO) s += '<text class="ntag" y="-20" fill="var(--you)">START</text>';
+      } else {
+        s += '<circle r="8" fill="' + (isO ? 'var(--you)' : '#080a16') + '" stroke="' + (isO ? 'var(--you)' : '#6b73a8') + '" stroke-width="3"/>';
+        if (isO) s += '<text class="ntag" y="-16" fill="var(--you)">START</text>';
+      }
+      s += '<text class="nlabel' + ((isO || isD) ? ' sel' : '') + '" y="' + (n.shelter ? 32 : 25) + '">' + n.n + '</text></g>';
+      g.push(s);
+    });
+    $('dyn').innerHTML = g.join('');
+  }
+
+  function renderRoute(sol, r) {
+    var el = $('route'), h = '';
+    var dn = nm(st.dest);
+    if (r) {
+      var pen = r.total - r.base;
+      h += '<div class="lbl"><span>Recommended route</span><span class="pill ok">ROUTE FOUND</span></div>';
+      if (st.ghost) {
+        var d = r.total - st.ghost.total;
+        h += '<div class="changed">Route changed · was ' + st.ghost.total + ' min (' + (d > 0 ? '+' : '') + d + ')</div>';
+      }
+      if (!r.edges.length) {
+        h += '<p style="margin:0">You are already at ' + dn + '.</p>';
+      } else {
+        h += '<div class="stats"><div><span class="num">' + r.km.toFixed(1) + '</span><span class="unit">km total distance</span></div><div><span class="num">' + r.total + '</span><span class="unit">min est. travel cost</span></div></div>';
+        h += '<div class="meta">' + r.edges.length + ' road segment' + (r.edges.length > 1 ? 's' : '') + ' to ' + dn + (pen ? ' · includes +' + pen + ' min hazard penalty' : '') + '</div>';
+        h += '<ol class="steps">' + r.edges.map(function (e, i) {
+          var hz = e.status === 'hazard';
+          return '<li><span class="st">' + nm(r.nodes[i]) + ' <i>→</i> ' + nm(r.nodes[i + 1]) + '</span><span class="stc' + (hz ? ' hz' : '') + '">' + e.km.toFixed(1) + ' km · ' + (hz ? 'hazard ' : '') + e.cost * (hz ? MULT : 1) + ' min</span></li>';
+        }).join('') + '</ol>';
+      }
+    } else {
+      h += '<div class="lbl"><span>Recommended route</span><span class="pill bad">NO ROUTE</span></div>';
+      if (st.ghost) h += '<div class="changed">Route lost · was ' + st.ghost.total + ' min</div>';
+      h += '<div class="nore"><h3>No feasible route</h3><p>' + dn + ' cannot be reached from ' + nm(st.origin) + ' right now. Every path is blocked by closed' + (st.avoid ? ' or hazardous' : '') + ' roads.</p>';
+      var risky = null;
+      if (st.avoid) { st.avoid = false; risky = routeTo(solve(st.origin), st.dest); st.avoid = true; }
+      if (risky) h += '<p>A path exists only through hazardous roads (' + risky.km.toFixed(1) + ' km, ' + risky.total + ' min). It is not recommended.</p><button class="btn" type="button" data-allow="1">Allow hazard roads anyway</button> ';
+      var alt = shelters.filter(function (s) { return s !== st.dest && sol.dist[s] < Infinity; }).sort(function (a, b) { return sol.dist[a] - sol.dist[b]; })[0];
+      if (alt) h += '<p>Closest reachable shelter: <b>' + nm(alt) + '</b> (' + sol.dist[alt] + ' min).</p><button class="btn" type="button" data-switch="' + alt + '">Route to ' + nm(alt) + '</button>';
+      else h += '<p>No shelter can be reached from here right now.</p>';
+      h += '</div>';
+    }
+    el.innerHTML = h;
+  }
+
+  function renderRoads() {
+    var f = document.activeElement, fr = f && f.getAttribute && f.getAttribute('data-road'), fs = f && f.getAttribute && f.getAttribute('data-s');
+    $('rows').innerHTML = edges.map(function (e) {
+      return '<div class="row"><span class="rname">' + ename(e) + '<small>' + e.km.toFixed(1) + ' km · ' + e.cost + ' min</small></span><div class="seg" role="group" aria-label="Status of ' + ename(e) + '">' +
+        ['open', 'hazard', 'closed'].map(function (s) {
+          return '<button type="button" data-road="' + e.id + '" data-s="' + s + '" aria-pressed="' + (e.status === s) + '">' + s + '</button>';
+        }).join('') + '</div></div>';
+    }).join('');
+    if (fr !== null && fr !== undefined && fs) {
+      var b = document.querySelector('[data-road="' + fr + '"][data-s="' + fs + '"]');
+      if (b) b.focus({ preventScroll: true });
+    }
+    var c = edges.filter(function (e) { return e.status === 'closed'; }).length;
+    var hz = edges.filter(function (e) { return e.status === 'hazard'; }).length;
+    $('rcount').textContent = c + ' closed · ' + hz + ' hazard';
+  }
+
+  function render() {
+    var sol = solve(st.origin), r = routeTo(sol, st.dest);
+    renderMap(r); renderRoute(sol, r); renderRoads();
+    $('origin').value = st.origin;
+    $('avoid').checked = st.avoid;
+    Array.prototype.forEach.call($('chips').children, function (b) {
+      var k = b.getAttribute('data-dest');
+      b.setAttribute('aria-pressed', String(k === st.dest));
+      b.querySelector('small').textContent = sol.dist[k] === Infinity ? 'cut off' : (k === st.origin ? 'you are here' : sol.dist[k] + ' min');
+    });
+    $('flood').disabled = !(r && r.edges.length);
+    $('log').innerHTML = st.log.map(function (l) { return '<li><time>' + l.t + '</time><span>' + l.m + '</span></li>'; }).join('');
+  }
+
+  $('origin').innerHTML = Object.keys(N).map(function (k) { return '<option value="' + k + '">' + N[k].n + (N[k].shelter ? ' (shelter)' : '') + '</option>'; }).join('');
+  $('chips').innerHTML = shelters.map(function (k) { return '<button type="button" class="chip" data-dest="' + k + '" aria-pressed="false"><span>' + N[k].n + '</span><small></small></button>'; }).join('');
+
+  function setOrigin(k) { st.origin = k; st.ghost = null; render(); }
+  function setDest(k) { st.dest = k; st.ghost = null; render(); }
+  var nextS = { open: 'hazard', hazard: 'closed', closed: 'open' };
+
+  $('origin').addEventListener('change', function (ev) { setOrigin(ev.target.value); });
+  $('avoid').addEventListener('change', function (ev) {
+    var on = ev.target.checked;
+    change(on ? 'Hazard roads treated as closed' : 'Hazard roads allowed at 3x cost', function () { st.avoid = on; });
+  });
+  $('flood').addEventListener('click', function () {
+    var r = current();
+    if (!r || !r.edges.length) return;
+    setStatus(r.edges[Math.floor(r.edges.length / 2)], 'closed');
+  });
+  var demoTimer = null;
+  function stopDemo() { if (demoTimer) { clearInterval(demoTimer); demoTimer = null; } $('demo').textContent = 'Run demo'; }
+  $('demo').addEventListener('click', function () {
+    if (demoTimer) { stopDemo(); return; }
+    st.origin = 'A'; st.dest = 'N'; st.avoid = true;
+    change('Demo started: roads reset, Arc Terminal to Halo Dome', function () { edges.forEach(function (e, i) { e.status = initial[i]; }); });
+    $('demo').textContent = 'Stop demo';
+    demoTimer = setInterval(function () {
+      var r = current();
+      if (!r || !r.edges.length) { stopDemo(); return; }
+      setStatus(r.edges[Math.floor(r.edges.length / 2)], 'closed');
+    }, 2400);
+  });
+  $('reset').addEventListener('click', function () {
+    stopDemo();
+    change('Roads reset to the starting scenario', function () { edges.forEach(function (e, i) { e.status = initial[i]; }); });
+  });
+  document.addEventListener('click', function (ev) {
+    var t = ev.target;
+    if (!t.closest) return;
+    var al = t.closest('[data-allow]');
+    if (al) { change('Hazard roads allowed at 3x cost', function () { st.avoid = false; }); return; }
+    var sw = t.closest('[data-switch]'); if (sw) { setDest(sw.getAttribute('data-switch')); return; }
+    var ch = t.closest('[data-dest]'); if (ch) { setDest(ch.getAttribute('data-dest')); return; }
+    var rd = t.closest('[data-road]'); if (rd) { setStatus(edges[+rd.getAttribute('data-road')], rd.getAttribute('data-s')); return; }
+    var m = t.closest('#map'); if (!m) return;
+    var nd = t.closest('[data-node]');
+    if (nd) { var k = nd.getAttribute('data-node'); if (N[k].shelter) setDest(k); else setOrigin(k); return; }
+    var ed = t.closest('[data-edge]');
+    if (ed) { var e = edges[+ed.getAttribute('data-edge')]; setStatus(e, nextS[e.status]); }
+  });
+
+  addLog('Scenario loaded: ' + edges.length + ' roads, ' + shelters.length + ' shelters, ' +
+    edges.filter(function (e) { return e.status === 'closed'; }).length + ' closed, ' +
+    edges.filter(function (e) { return e.status === 'hazard'; }).length + ' hazard.');
+  render();
+})();
+</script>
